@@ -15,7 +15,8 @@ export default function App() {
   const setFilter = useBoard((s) => s.setFilter);
   const generatedAt = useBoard((s) => s.generatedAt);
   const apiError = useBoard((s) => s.apiError);
-  const loading = useBoard((s) => s.loading);
+  const lastFetchedAt = useBoard((s) => s.lastFetchedAt);
+  const refreshing = useBoard((s) => s.refreshing);
   const refresh = useBoard((s) => s.refresh);
   const hydrate = useBoard((s) => s.hydrate);
 
@@ -60,7 +61,9 @@ export default function App() {
   }, [services]);
 
   const problems = totals.degraded + totals.outage;
-  const countdown = generatedAt ? Math.max(0, Math.round((REFRESH_MS - (now - generatedAt)) / 1000)) : 0;
+  // Count down to the next poll from when *this browser* last polled. generatedAt is
+  // the server's sweep time, which sits behind the CDN cache and would pin this at 0s.
+  const countdown = lastFetchedAt ? Math.max(0, Math.ceil((REFRESH_MS - (now - lastFetchedAt)) / 1000)) : 0;
   const selected = selectedId ? services[selectedId] : null;
 
   return (
@@ -89,8 +92,8 @@ export default function App() {
         <div className="refresh">
           <span className="stamp">{generatedAt ? `updated ${formatAgo(generatedAt)}` : 'loading…'}</span>
           <span className="countdown">next in {countdown}s</span>
-          <button className="btn" onClick={() => void refresh()} disabled={loading}>
-            {loading ? 'Refreshing…' : 'Refresh'}
+          <button className="btn" onClick={() => void refresh()} disabled={refreshing}>
+            {refreshing ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
       </header>

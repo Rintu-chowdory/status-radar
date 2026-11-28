@@ -24,6 +24,10 @@ interface BoardState {
   detail: Record<string, DetailState>;
   /** server-side timestamp of the last upstream sweep */
   generatedAt: number;
+  /** when this browser last received an answer from /api/status (drives the countdown) */
+  lastFetchedAt: number;
+  /** a /api/status request is in flight */
+  refreshing: boolean;
   /** set when this browser could not reach /api/status at all */
   apiError: string | null;
   loading: boolean;
@@ -78,6 +82,8 @@ export const useBoard = create<BoardState>((set, get) => ({
   services: initialState(),
   detail: {},
   generatedAt: 0,
+  lastFetchedAt: 0,
+  refreshing: false,
   apiError: null,
   loading: true,
   filter: { query: '', category: null, problemsOnly: false, sort: 'severity' },
@@ -104,10 +110,14 @@ export const useBoard = create<BoardState>((set, get) => ({
   },
 
   refresh: async () => {
+    // The poll interval and a manual click can land together; one sweep is enough.
+    if (get().refreshing) return;
+    set({ refreshing: true });
     try {
       const res = await fetch('/api/status', { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = (await res.json()) as StatusPayload;
+      const receivedAt = Date.now();
 
       set((state) => {
         const services = { ...state.services };
@@ -127,15 +137,27 @@ export const useBoard = create<BoardState>((set, get) => ({
             history: entry.latencyMs > 0 ? [...previous.history, entry.latencyMs].slice(-HISTORY_LEN) : previous.history,
           };
         }
-        return { services, generatedAt: payload.generatedAt, apiError: null, loading: false };
+        return {
+          services,
+          generatedAt: payload.generatedAt,
+          lastFetchedAt: receivedAt,
+          apiError: null,
+          loading: false,
+        };
       });
 
       persist(get().services, get().generatedAt);
     } catch (err) {
       set({
         apiError: err instanceof Error ? err.message : 'request failed',
+        // A failed poll still counts as a poll: the countdown must not restart from a
+        // stale success while the API is unreachable, or the UI claims a rhythm it
+        // does not have.
+        lastFetchedAt: Date.now(),
         loading: false,
       });
+    } finally {
+      set({ refreshing: false });
     }
   },
 
