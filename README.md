@@ -8,8 +8,9 @@ Statuspage JSON API. No scraping, no API keys, no backend.
 ## What it does
 
 - **One grid, real data.** Every card is fed by
-  `https://<provider>/api/v2/summary.json`: indicator, open incidents and component
-  states, refreshed every 60 seconds.
+  `https://<provider>/api/v2/status.json` (about 220 bytes: indicator and description),
+  polled every 30 seconds. The heavier `summary.json` is fetched only when a card is
+  opened.
 - **Severity is derived, not guessed.** The page indicator is authoritative, but a
   component sitting in `major_outage` wins over a stale indicator.
 - **Service detail** (click any card): open incidents with impact and first update,
@@ -24,11 +25,12 @@ Statuspage JSON API. No scraping, no API keys, no backend.
 
 ## Honest limits
 
-- The millisecond figure is **your browser's round trip to the provider's status API**.
-  It is not a probe of the service itself and it is not a global measurement.
-- A card reading "check failed" means *this browser could not read their status page*
-  (network, CORS, timeout). That is different from the service being down, and the UI
-  keeps the two apart.
+- The millisecond figure is **the proxy's round trip to the provider's status API**, not
+  your browser's. It is not a probe of the service itself and it is not a global
+  measurement.
+- A card reading "check failed" means *the proxy could not read their status page*
+  (network, timeout, unexpected payload). That is different from the service being down,
+  and the UI keeps the two apart.
 - Status comes from the provider's self-reporting. A provider that under-reports an
   incident will look healthy here.
 - Not implemented yet: user "is it down for you?" reports, GeoIP outage maps, alerting,

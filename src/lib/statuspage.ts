@@ -75,7 +75,6 @@ export function severityLabel(severity: Severity): string {
  * look far worse than the day actually was.
  */
 export function incidentDays(incidents: SpIncident[], days: number): IncidentDay[] {
-  const dayMs = 86_400_000;
   const now = new Date();
   const impactRank: Record<string, number> = { none: 0, minor: 1, major: 2, critical: 3 };
 
@@ -93,16 +92,19 @@ export function incidentDays(incidents: SpIncident[], days: number): IncidentDay
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
   const buckets: IncidentDay[] = [];
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   for (let i = days - 1; i >= 0; i--) {
-    const dayStart = new Date(now.getTime() - i * dayMs);
-    dayStart.setHours(0, 0, 0, 0);
-    const dayEnd = dayStart.getTime() + dayMs;
+    // Local midnight to local midnight. A DST day is 23 or 25 hours long, so adding a
+    // fixed 86_400_000 would shift the buckets by an hour twice a year and drop or
+    // double-count incidents that start near midnight.
+    const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const dayEnd = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i + 1);
 
     const overlaps = intervals
-      .filter((iv) => iv.end > dayStart.getTime() && iv.start < dayEnd)
+      .filter((iv) => iv.end > dayStart.getTime() && iv.start < dayEnd.getTime())
       .map((iv) => ({
         start: Math.max(iv.start, dayStart.getTime()),
-        end: Math.min(iv.end, dayEnd),
+        end: Math.min(iv.end, dayEnd.getTime()),
         impact: iv.impact,
       }))
       .sort((a, b) => a.start - b.start);
@@ -137,12 +139,58 @@ export function incidentDays(incidents: SpIncident[], days: number): IncidentDay
   return buckets;
 }
 
+/**
+ * Scheduled maintenance worth showing: upcoming or still running, soonest first.
+ * Providers keep finished windows in `scheduled_maintenances`, and the API gives
+ * `scheduled_for`/`scheduled_until` for the window itself, so `created_at` (when the
+ * entry was published) is the wrong thing to sort or label by.
+ */
+export function upcomingMaintenances(list: SpIncident[], graceHours = 6): SpIncident[] {
+  const cutoff = Date.now() - graceHours * 3_600_000;
+  const endOf = (m: SpIncident) => {
+    const iso = m.scheduled_until ?? m.scheduled_for ?? m.created_at;
+    const t = Date.parse(iso);
+    return Number.isFinite(t) ? t : 0;
+  };
+  const startOf = (m: SpIncident) => {
+    const t = Date.parse(m.scheduled_for ?? m.created_at);
+    return Number.isFinite(t) ? t : 0;
+  };
+  return list.filter((m) => endOf(m) > cutoff).sort((a, b) => startOf(a) - startOf(b));
+}
+
 export function formatMinutes(minutes: number): string {
   if (minutes <= 0) return '0m';
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
+}
+
+/**
+ * A timestamp as a human reads it: time only when it happened today, date plus time
+ * otherwise. Incidents routinely stay open for days, and "since 02:53" alone is a lie
+ * once that 02:53 was three days ago.
+ */
+export function formatWhen(iso: string | null | undefined): string {
+  if (!iso) return 'unknown';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return 'unknown';
+  const now = new Date();
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const sameDay =
+    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return time;
+  const date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+  return `${date} ${time}`;
+}
+
+/** Short calendar date, e.g. "30 Nov", used for scheduled maintenance. */
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return 'unscheduled';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return 'unscheduled';
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
 }
 
 export function formatAgo(ts: number): string {

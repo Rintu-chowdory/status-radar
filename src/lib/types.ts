@@ -25,6 +25,9 @@ export interface SpIncident {
   impact: 'none' | 'minor' | 'major' | 'critical' | string;
   created_at: string;
   resolved_at: string | null;
+  /** scheduled maintenance only: when it is planned to start/end */
+  scheduled_for?: string | null;
+  scheduled_until?: string | null;
   shortlink?: string;
   components: { id: string; name: string }[];
   incident_updates: SpIncidentUpdate[];

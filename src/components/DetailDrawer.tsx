@@ -1,7 +1,7 @@
-import { useEffect, useMemo } from 'react';
-import { formatAgo, formatMinutes, incidentDays } from '../lib/statuspage';
+import { useEffect, useMemo, useRef } from 'react';
+import { formatAgo, formatDate, formatMinutes, formatWhen, incidentDays, upcomingMaintenances } from '../lib/statuspage';
 import { useBoard } from '../store/board';
-import type { SpComponent, ServiceState } from '../lib/types';
+import type { SpComponent, SpIncident, ServiceState } from '../lib/types';
 import { IncidentBars } from './IncidentBars';
 
 const TONE: Record<string, string> = {
@@ -27,6 +27,16 @@ const IMPACT_LABEL: Record<string, string> = {
   critical: 'Critical',
 };
 
+/** "30 Nov · 08:00-10:00", or just the date when the provider gives no window. */
+function maintenanceWhen(m: SpIncident): string {
+  const startIso = m.scheduled_for ?? null;
+  if (!startIso) return formatDate(m.created_at);
+  const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const start = time(startIso);
+  const end = m.scheduled_until ? time(m.scheduled_until) : null;
+  return `${formatDate(startIso)} · ${end ? `${start}-${end}` : start}`;
+}
+
 function groupComponents(components: SpComponent[]) {
   const groups = new Map<string, SpComponent[]>();
   const names = new Map<string, string>();
@@ -47,10 +57,19 @@ function groupComponents(components: SpComponent[]) {
 export function DetailDrawer({ service, onClose }: { service: ServiceState; onClose: () => void }) {
   const detail = useBoard((s) => s.detail[service.def.id]);
   const loadDetail = useBoard((s) => s.loadDetail);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     void loadDetail(service.def.id);
   }, [service.def.id, loadDetail]);
+
+  // Move focus into the panel and give it back on close: without this a keyboard user
+  // stays on the card behind the scrim.
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    return () => previous?.focus?.();
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -72,19 +91,24 @@ export function DetailDrawer({ service, onClose }: { service: ServiceState; onCl
   }, [service.history]);
 
   const activeIncidents = summary?.incidents ?? [];
-  const maintenances = summary?.scheduled_maintenances ?? [];
+  // Upcoming or still-running windows, soonest first: reading created_at showed last
+  // week's finished work as if it were still scheduled.
+  const maintenances = useMemo(
+    () => upcomingMaintenances(summary?.scheduled_maintenances ?? []),
+    [summary],
+  );
   const recent = (payload?.incidents ?? []).filter((i) => i.impact !== 'none').slice(0, 6);
 
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-label={`${service.def.name} status details`}>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={`${service.def.name} status details`}>
         <header className="drawer-head">
           <div>
             <h2>{service.def.name}</h2>
             <p style={{ color: tone }}>{service.description}</p>
           </div>
-          <button className="close" onClick={onClose} aria-label="Close">
+          <button ref={closeRef} className="close" onClick={onClose} aria-label="Close">
             ×
           </button>
         </header>
@@ -136,7 +160,7 @@ export function DetailDrawer({ service, onClose }: { service: ServiceState; onCl
               <article key={incident.id} className="incident open">
                 <div className="incident-head">
                   <span className={`impact ${incident.impact}`}>{IMPACT_LABEL[incident.impact] ?? incident.impact}</span>
-                  <span className="when">since {new Date(incident.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span className="when">since {formatWhen(incident.created_at)}</span>
                 </div>
                 <p className="incident-name">{incident.name}</p>
                 <p className="incident-body">{incident.incident_updates?.[0]?.body?.slice(0, 220)}</p>
@@ -152,7 +176,7 @@ export function DetailDrawer({ service, onClose }: { service: ServiceState; onCl
               <article key={m.id} className="incident">
                 <div className="incident-head">
                   <span className="impact none">{m.status.replace(/_/g, ' ')}</span>
-                  <span className="when">{new Date(m.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</span>
+                  <span className="when">{maintenanceWhen(m)}</span>
                 </div>
                 <p className="incident-name">{m.name}</p>
               </article>
